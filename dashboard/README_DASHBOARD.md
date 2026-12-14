@@ -54,7 +54,7 @@ http://localhost:8501
 
 ## 4. Sumber Data CSV
 
-Seluruh angka pada dashboard dibaca langsung dari direktori `/home/aswin/Documents/Code/Etc/proyek-bigdata/visualizations/tableau_local/`:
+Seluruh angka pada dashboard dibaca dari direktori relatif `visualizations/tableau_local/` di root proyek. Path relatif ini membuat dokumentasi tetap berlaku saat proyek dipindahkan atau di-clone ke direktori lain:
 
 1. `class_distribution.csv` — distribusi kelas pada partisi `Train`, `Validation`, dan `Test`.
 2. `activity_by_year.csv` — tren jumlah dan proporsi aktivitas `White (belum diketahui terkait ransomware)` vs `Ransomware (terindikasi)` per tahun (2011–2018).
@@ -89,6 +89,6 @@ Tekan **`Ctrl + C`** pada terminal tempat `run_dashboard.sh` atau `streamlit run
 Empat berkas CSV evaluasi model utama (`class_distribution.csv`, `model_comparison.csv`, `threshold_validation.csv`, `confusion_matrix.csv`) beserta 3 berkas CSV ringkasan EDA yang dipakai dashboard ini berada di `visualizations/tableau_local/` dan sudah siap diimpor ke Tableau:
 
 1. Buka aplikasi **Tableau Public Desktop** (pada Windows/macOS).
-2. Pilih *Connect → Text File*, lalu impor keempat file CSV dari `visualizations/tableau_local/`.
+2. Pilih *Connect → Text File*, lalu impor file CSV yang dibutuhkan dari `visualizations/tableau_local/`. Empat CSV evaluasi mendukung empat sheet yang dijelaskan di bawah; tiga CSV EDA mendukung analisis tren tahunan, profil fitur, dan keluarga ransomware.
 3. Ikuti panduan penyusunan 4 sheet yang telah disiapkan di `visualizations/tableau_local/README_TABLEAU_LOCAL.md` (Distribusi Kelas, Perbandingan Model, Precision & Recall terhadap Threshold, serta Confusion Matrix).
 4. Setelah tata letak dashboard selesai, gunakan menu *File → Save to Tableau Public As...* dan pastikan visibilitas diatur ke publik agar tautan dapat diakses dosen.
