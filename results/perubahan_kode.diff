@@ -1,0 +1,740 @@
+--- /home/aswin/Documents/Code/Etc/proyek-bigdata/backup_original/02_eda_kualitas.py	2026-11-09 21:56:43.209458255 +0700
++++ /home/aswin/Documents/Code/Etc/proyek-bigdata/02_eda_kualitas.py	2026-11-29 18:28:02.753721601 +0700
+@@ -1,10 +1,13 @@
+ from pyspark.sql import SparkSession
+-from pyspark.sql.functions import col, count, when, isnan
++from pyspark.sql.functions import col, count, when, isnan, lit
++from pyspark.sql.types import DoubleType, FloatType
+ 
+ spark = (
+     SparkSession.builder
+     .appName("EDA Bitcoin Heist")
+     .master("local[*]")
++    .config("spark.driver.memory", "1500m")
++    .config("spark.sql.shuffle.partitions", "16")
+     .getOrCreate()
+ )
+ 
+@@ -15,15 +18,30 @@
+     .option("header", True)
+     .option("inferSchema", True)
+     .csv(path)
++    .cache()
+ )
+ 
+ print("=== JUMLAH BARIS DAN KOLOM ===")
+ print("Baris :", df.count())
+ print("Kolom :", len(df.columns))
+ 
+-print("=== NILAI NULL ===")
++# Batasi isnan() hanya pada kolom floating point (FloatType/DoubleType)
++# agar tidak melakukan cast implisit terhadap kolom string maupun integer
++float_cols = {
++    field.name
++    for field in df.schema.fields
++    if isinstance(field.dataType, (DoubleType, FloatType))
++}
++print("Kolom floating point yang diperiksa isnan():", sorted(float_cols))
++
++print("=== NILAI NULL / NaN ===")
+ null_expr = [
+-    count(when(col(c).isNull() | isnan(col(c)), c)).alias(c)
++    count(
++        when(
++            col(c).isNull() | isnan(col(c)) if c in float_cols else col(c).isNull(),
++            lit(1),
++        )
++    ).alias(c)
+     for c in df.columns
+ ]
+ df.select(null_expr).show()
+@@ -43,4 +61,5 @@
+     "count", "looped", "neighbors", "income"
+ ).describe().show()
+ 
++df.unpersist()
+ spark.stop()
+--- /home/aswin/Documents/Code/Etc/proyek-bigdata/backup_original/03_persiapan_label.py	2026-11-09 22:00:58.198667141 +0700
++++ /home/aswin/Documents/Code/Etc/proyek-bigdata/03_persiapan_label.py	2026-11-29 18:28:03.960732599 +0700
+@@ -5,53 +5,46 @@
+     SparkSession.builder
+     .appName("Persiapan Label Bitcoin Heist")
+     .master("local[*]")
++    .config("spark.driver.memory", "1500m")
++    .config("spark.sql.shuffle.partitions", "16")
+     .getOrCreate()
+ )
+ 
+ path = "hdfs:///user/aswin/bitcoin-heist/raw/BitcoinHeistData.csv"
+ 
+-df = (
++df_raw = (
+     spark.read
+     .option("header", True)
+     .option("inferSchema", True)
+     .csv(path)
+ )
+ 
+-# white = 0, seluruh label lainnya = 1
++# Validasi dan filter baris dengan label atau address null
++null_label_count = df_raw.filter(col("label").isNull()).count()
++null_address_count = df_raw.filter(col("address").isNull()).count()
++print("=== VALIDASI NULL PADA LABEL DAN ADDRESS ===")
++print("Baris dengan label null  :", null_label_count)
++print("Baris dengan address null:", null_address_count)
++
++df = df_raw.filter(col("label").isNotNull() & col("address").isNotNull())
++
++# white = 0, seluruh label ransomware = 1
++# Catatan metodologis: classWeight TIDAK dihitung sebelum split untuk mencegah data leakage;
++# bobot kelas dihitung hanya dari data pelatihan pada tahap pelatihan model.
+ df = df.withColumn(
+     "label_bin",
+     when(col("label") == "white", lit(0)).otherwise(lit(1))
+ )
+ 
+-counts = {
+-    row["label_bin"]: row["count"]
+-    for row in df.groupBy("label_bin").count().collect()
+-}
+-
+-n_total = sum(counts.values())
+-n_white = counts[0]
+-n_ransomware = counts[1]
+-
+-weight_white = n_total / (2.0 * n_white)
+-weight_ransomware = n_total / (2.0 * n_ransomware)
+-
+-df = df.withColumn(
+-    "classWeight",
+-    when(col("label_bin") == 1, lit(weight_ransomware))
+-    .otherwise(lit(weight_white))
+-)
+-
+ print("=== DISTRIBUSI LABEL BINER ===")
+ df.groupBy("label_bin").count().orderBy("label_bin").show()
+ 
+-print("=== BOBOT KELAS ===")
+-print("white (0)       :", weight_white)
+-print("ransomware (1)  :", weight_ransomware)
+-
+ print("=== CONTOH DATA ===")
+-df.select("address", "label", "label_bin", "classWeight").show(10, truncate=False)
++df.select("address", "label", "label_bin").show(10, truncate=False)
+ 
+-output = "hdfs:///user/aswin/bitcoin-heist/processed/binary"
++# Simpan ke direktori baru agar artefak baseline processed/binary tetap utuh
++output = "hdfs:///user/aswin/bitcoin-heist/processed/binary_clean"
+ df.write.mode("overwrite").parquet(output)
++print("Data bersih berhasil disimpan ke:", output)
+ 
+ spark.stop()
+--- /home/aswin/Documents/Code/Etc/proyek-bigdata/backup_original/04_split_alamat.py	2026-11-09 22:07:11.947841719 +0700
++++ /home/aswin/Documents/Code/Etc/proyek-bigdata/04_split_alamat.py	2026-11-29 18:30:49.314239342 +0700
+@@ -1,54 +1,129 @@
++import json
++import os
+ from pyspark.sql import SparkSession
+-from pyspark.sql.functions import col, xxhash64, pmod, lit
++from pyspark.sql.functions import col, xxhash64, pmod, lit, concat
+ 
+ spark = (
+     SparkSession.builder
+-    .appName("Split Deterministik Berdasarkan Alamat")
++    .appName("Split Deterministik Tiga Bagian Berdasarkan Alamat")
+     .master("local[*]")
++    .config("spark.driver.memory", "1500m")
++    .config("spark.sql.shuffle.partitions", "16")
+     .getOrCreate()
+ )
+ 
+-path = "hdfs:///user/aswin/bitcoin-heist/processed/binary"
+-df = spark.read.parquet(path)
++path = "hdfs:///user/aswin/bitcoin-heist/processed/binary_clean"
++df = spark.read.parquet(path).cache()
+ 
+-# Hash alamat menghasilkan pembagian tetap dan tidak tumpang tindih
+-df = df.withColumn(
+-    "split_key",
+-    pmod(xxhash64(col("address")), lit(10))
++# Kunci primer identik dengan baseline: split_key >= 8 (20%) menjadi test set baseline
++# Kunci sekunder independen pada address membagi 80% sisanya menjadi:
++#   - val_key == 0 -> validation (1/5 dari 80% = 16%)
++#   - val_key  > 0 -> train      (4/5 dari 80% = 64%)
++df_split = (
++    df.withColumn("split_key", pmod(xxhash64(col("address")), lit(10)))
++    .withColumn("val_key", pmod(xxhash64(concat(lit("val_v1:"), col("address"))), lit(5)))
+ )
+ 
+-train = df.filter(col("split_key") < 8).drop("split_key")
+-test = df.filter(col("split_key") >= 8).drop("split_key")
++train = df_split.filter((col("split_key") < 8) & (col("val_key") > 0)).drop("split_key", "val_key").cache()
++val = df_split.filter((col("split_key") < 8) & (col("val_key") == 0)).drop("split_key", "val_key").cache()
++test = df_split.filter(col("split_key") >= 8).drop("split_key", "val_key").cache()
++
++n_total = df.count()
++n_train = train.count()
++n_val = val.count()
++n_test = test.count()
++
++print("=== JUMLAH BARIS SETIAP BAGIAN ===")
++print(f"Total      : {n_total:,} (100.00%)")
++print(f"Train      : {n_train:,} ({n_train / n_total * 100:.4f}%)")
++print(f"Validation : {n_val:,} ({n_val / n_total * 100:.4f}%)")
++print(f"Test       : {n_test:,} ({n_test / n_total * 100:.4f}%)")
++assert n_train + n_val + n_test == n_total, "Total baris split tidak sama dengan total data!"
++
++train_addr = train.select("address").distinct().cache()
++val_addr = val.select("address").distinct().cache()
++test_addr = test.select("address").distinct().cache()
++
++u_train = train_addr.count()
++u_val = val_addr.count()
++u_test = test_addr.count()
++u_total = u_train + u_val + u_test
++
++print("=== JUMLAH ALAMAT UNIK ===")
++print(f"Train      : {u_train:,} ({u_train / u_total * 100:.4f}%)")
++print(f"Validation : {u_val:,} ({u_val / u_total * 100:.4f}%)")
++print(f"Test       : {u_test:,} ({u_test / u_total * 100:.4f}%)")
++print(f"Total Unik : {u_total:,}")
++
++def get_label_dist(sub_df):
++    return {
++        int(r["label_bin"]): int(r["count"])
++        for r in sub_df.groupBy("label_bin").count().collect()
++    }
++
++dist_train = get_label_dist(train)
++dist_val = get_label_dist(val)
++dist_test = get_label_dist(test)
+ 
+-print("=== JUMLAH DATA ===")
+-print("Total :", df.count())
+-print("Train :", train.count())
+-print("Test  :", test.count())
+-
+-print("=== JUMLAH ALAMAT ===")
+-print("Train :", train.select("address").distinct().count())
+-print("Test  :", test.select("address").distinct().count())
+-
+-print("=== DISTRIBUSI TRAIN ===")
++print("=== DISTRIBUSI LABEL TRAIN ===")
+ train.groupBy("label_bin").count().orderBy("label_bin").show()
+ 
+-print("=== DISTRIBUSI TEST ===")
++print("=== DISTRIBUSI LABEL VALIDATION ===")
++val.groupBy("label_bin").count().orderBy("label_bin").show()
++
++print("=== DISTRIBUSI LABEL TEST ===")
+ test.groupBy("label_bin").count().orderBy("label_bin").show()
+ 
+ print("=== PEMERIKSAAN OVERLAP ALAMAT ===")
+-overlap = (
+-    train.select("address")
+-    .intersect(test.select("address"))
+-    .count()
+-)
+-print("Alamat yang muncul di train dan test:", overlap)
+-
+-train.write.mode("overwrite").parquet(
+-    "hdfs:///user/aswin/bitcoin-heist/processed/train"
+-)
+-
+-test.write.mode("overwrite").parquet(
+-    "hdfs:///user/aswin/bitcoin-heist/processed/test"
+-)
+-
++overlap_train_val = train_addr.intersect(val_addr).count()
++overlap_train_test = train_addr.intersect(test_addr).count()
++overlap_val_test = val_addr.intersect(test_addr).count()
++
++print("Overlap train-validation :", overlap_train_val)
++print("Overlap train-test       :", overlap_train_test)
++print("Overlap validation-test  :", overlap_val_test)
++
++assert overlap_train_val == 0, "Ditemukan overlap train-validation!"
++assert overlap_train_test == 0, "Ditemukan overlap train-test!"
++assert overlap_val_test == 0, "Ditemukan overlap validation-test!"
++
++# Verifikasi kesamaan test set terhadap test set baseline asli
++baseline_test = spark.read.parquet("hdfs:///user/aswin/bitcoin-heist/processed/test")
++n_baseline_test = baseline_test.count()
++diff_test_addr = test_addr.subtract(baseline_test.select("address").distinct()).count()
++diff_base_addr = baseline_test.select("address").distinct().subtract(test_addr).count()
++print("=== VERIFIKASI KONSISTENSI TEST SET BASELINE ===")
++print("Baris baseline test asli :", n_baseline_test)
++print("Baris test baru          :", n_test)
++print("Selisih alamat unik      :", diff_test_addr + diff_base_addr)
++assert n_test == n_baseline_test and (diff_test_addr + diff_base_addr) == 0, "Test set berbeda dari baseline!"
++
++# Simpan ke direktori split_v2 agar processed/train dan processed/test baseline tetap utuh
++out_base = "hdfs:///user/aswin/bitcoin-heist/processed/split_v2"
++train.write.mode("overwrite").parquet(f"{out_base}/train")
++val.write.mode("overwrite").parquet(f"{out_base}/val")
++test.write.mode("overwrite").parquet(f"{out_base}/test")
++
++os.makedirs("/home/aswin/Documents/Code/Etc/proyek-bigdata/results", exist_ok=True)
++summary = {
++    "rows": {"total": n_total, "train": n_train, "validation": n_val, "test": n_test},
++    "unique_addresses": {"total": u_total, "train": u_train, "validation": u_val, "test": u_test},
++    "label_distribution": {"train": dist_train, "validation": dist_val, "test": dist_test},
++    "overlaps": {
++        "train_validation": overlap_train_val,
++        "train_test": overlap_train_test,
++        "validation_test": overlap_val_test,
++    },
++    "baseline_test_identical": True,
++}
++with open("/home/aswin/Documents/Code/Etc/proyek-bigdata/results/tahap2_split_summary.json", "w") as f:
++    json.dump(summary, f, indent=2)
++
++train_addr.unpersist()
++val_addr.unpersist()
++test_addr.unpersist()
++train.unpersist()
++val.unpersist()
++test.unpersist()
++df.unpersist()
+ spark.stop()
+--- /home/aswin/Documents/Code/Etc/proyek-bigdata/backup_original/05_train_rf.py	2026-11-09 22:09:43.696106786 +0700
++++ /home/aswin/Documents/Code/Etc/proyek-bigdata/05_train_rf.py	2026-11-29 18:32:35.039202735 +0700
+@@ -1,43 +1,22 @@
++import json
++import os
++import time
+ from pyspark.sql import SparkSession
+ from pyspark.sql.functions import col, when, lit
++from pyspark.ml import Pipeline
+ from pyspark.ml.feature import VectorAssembler
+ from pyspark.ml.classification import RandomForestClassifier
+ from pyspark.ml.evaluation import MulticlassClassificationEvaluator, BinaryClassificationEvaluator
+ 
+ spark = (
+     SparkSession.builder
+-    .appName("Random Forest Bitcoin Heist")
++    .appName("Reproduksi Baseline Random Forest Pipeline")
+     .master("local[*]")
++    .config("spark.driver.memory", "1500m")
++    .config("spark.sql.shuffle.partitions", "16")
+     .getOrCreate()
+ )
+ 
+-train = spark.read.parquet(
+-    "hdfs:///user/aswin/bitcoin-heist/processed/train"
+-)
+-
+-test = spark.read.parquet(
+-    "hdfs:///user/aswin/bitcoin-heist/processed/test"
+-)
+-
+-# Bobot dihitung hanya dari data train
+-counts = {
+-    row["label_bin"]: row["count"]
+-    for row in train.groupBy("label_bin").count().collect()
+-}
+-
+-n_train = sum(counts.values())
+-weight_0 = n_train / (2.0 * counts[0])
+-weight_1 = n_train / (2.0 * counts[1])
+-
+-train = train.withColumn(
+-    "trainWeight",
+-    when(col("label_bin") == 1, lit(weight_1))
+-    .otherwise(lit(weight_0))
+-)
+-
+-print("Bobot train kelas 0:", weight_0)
+-print("Bobot train kelas 1:", weight_1)
+-
+ features = [
+     "year",
+     "day",
+@@ -46,92 +25,154 @@
+     "count",
+     "looped",
+     "neighbors",
+-    "income"
++    "income",
+ ]
+ 
+-assembler = VectorAssembler(
+-    inputCols=features,
+-    outputCol="features"
+-)
+-
+-train_vec = assembler.transform(train).select(
+-    "features", "label_bin", "trainWeight"
+-)
+-
+-test_vec = assembler.transform(test).select(
+-    "features", "label_bin"
+-)
+-
+-rf = RandomForestClassifier(
+-    labelCol="label_bin",
+-    featuresCol="features",
+-    weightCol="trainWeight",
+-    numTrees=20,
+-    maxDepth=10,
+-    featureSubsetStrategy="sqrt",
+-    seed=42
+-)
+-
+-print("Mulai melatih Random Forest...")
+-model = rf.fit(train_vec)
+-
+-print("Pelatihan selesai.")
+-
+-pred = model.transform(test_vec)
+-
+-print("=== CONFUSION MATRIX ===")
+-pred.groupBy("label_bin", "prediction").count().orderBy(
+-    "label_bin", "prediction"
+-).show()
+-
+-evaluator = MulticlassClassificationEvaluator(
+-    labelCol="label_bin",
+-    predictionCol="prediction"
+-)
+-
+-precision = evaluator.evaluate(
+-    pred, {evaluator.metricName: "precisionByLabel", evaluator.metricLabel: 1.0}
+-)
+-
+-recall = evaluator.evaluate(
+-    pred, {evaluator.metricName: "recallByLabel", evaluator.metricLabel: 1.0}
+-)
+-
+-f1 = evaluator.evaluate(
+-    pred, {evaluator.metricName: "fMeasureByLabel", evaluator.metricLabel: 1.0}
+-)
+ 
+-pr_auc = BinaryClassificationEvaluator(
+-    labelCol="label_bin",
+-    rawPredictionCol="rawPrediction",
+-    metricName="areaUnderPR"
+-).evaluate(pred)
+-
+-print("=== METRIK KELAS RANSOMWARE ===")
+-print("Precision :", precision)
+-print("Recall    :", recall)
+-print("F1-score  :", f1)
+-print("PR-AUC    :", pr_auc)
+-
+-# Balanced accuracy dari recall kelas positif dan negatif
+-cm = {
+-    (int(row["label_bin"]), int(row["prediction"])): row["count"]
+-    for row in pred.groupBy("label_bin", "prediction").count().collect()
++def add_balanced_weights(df):
++    counts = {
++        int(row["label_bin"]): int(row["count"])
++        for row in df.groupBy("label_bin").count().collect()
++    }
++    n_rows = sum(counts.values())
++    n_0 = counts.get(0, 0)
++    n_1 = counts.get(1, 0)
++    if n_0 == 0 or n_1 == 0:
++        raise ValueError(f"Salah satu kelas kosong pada data pelatihan: {counts}")
++    w0 = n_rows / (2.0 * n_0)
++    w1 = n_rows / (2.0 * n_1)
++    weighted_df = df.withColumn(
++        "trainWeight",
++        when(col("label_bin") == 1, lit(w1)).otherwise(lit(w0)),
++    )
++    return weighted_df, w0, w1
++
++
++def evaluate_predictions(pred_df):
++    pred_cached = pred_df.cache()
++    pred_cached.count()
++
++    me = MulticlassClassificationEvaluator(
++        labelCol="label_bin",
++        predictionCol="prediction",
++    )
++    precision = me.evaluate(
++        pred_cached, {me.metricName: "precisionByLabel", me.metricLabel: 1.0}
++    )
++    recall = me.evaluate(
++        pred_cached, {me.metricName: "recallByLabel", me.metricLabel: 1.0}
++    )
++    f1 = me.evaluate(
++        pred_cached, {me.metricName: "fMeasureByLabel", me.metricLabel: 1.0}
++    )
++    pr_auc = BinaryClassificationEvaluator(
++        labelCol="label_bin",
++        rawPredictionCol="probability",
++        metricName="areaUnderPR",
++    ).evaluate(pred_cached)
++
++    cm = {
++        (int(row["label_bin"]), int(row["prediction"])): int(row["count"])
++        for row in pred_cached.groupBy("label_bin", "prediction").count().collect()
++    }
++    tn = cm.get((0, 0), 0)
++    fp = cm.get((0, 1), 0)
++    fn = cm.get((1, 0), 0)
++    tp = cm.get((1, 1), 0)
++
++    recall_pos = tp / (tp + fn) if (tp + fn) else 0.0
++    recall_neg = tn / (tn + fp) if (tn + fp) else 0.0
++    balanced_acc = (recall_pos + recall_neg) / 2.0
++
++    pred_cached.unpersist()
++    return {
++        "precision": float(precision),
++        "recall": float(recall),
++        "f1": float(f1),
++        "pr_auc": float(pr_auc),
++        "balanced_accuracy": float(balanced_acc),
++        "tn": tn,
++        "fp": fp,
++        "fn": fn,
++        "tp": tp,
++    }
++
++
++def build_baseline_pipeline():
++    assembler = VectorAssembler(inputCols=features, outputCol="features")
++    rf = RandomForestClassifier(
++        labelCol="label_bin",
++        featuresCol="features",
++        weightCol="trainWeight",
++        numTrees=20,
++        maxDepth=10,
++        featureSubsetStrategy="sqrt",
++        seed=42,
++    )
++    return Pipeline(stages=[assembler, rf])
++
++
++# 1. Verifikasi reproduksi eksak pada split baseline 80% (processed/train -> processed/test)
++print("=== [3A] VERIFIKASI REPRODUKSI EKSAK PADA TRAIN BASELINE 80% ===")
++train_80_raw = spark.read.parquet("hdfs:///user/aswin/bitcoin-heist/processed/train").drop("classWeight")
++test_base = spark.read.parquet("hdfs:///user/aswin/bitcoin-heist/processed/split_v2/test").cache()
++test_base.count()
++
++train_80, w0_80, w1_80 = add_balanced_weights(train_80_raw)
++print(f"Bobot train 80% -> kelas 0: {w0_80:.6f}, kelas 1: {w1_80:.6f}")
++
++t0 = time.time()
++model_80 = build_baseline_pipeline().fit(train_80)
++time_80 = time.time() - t0
++metrics_80_test = evaluate_predictions(model_80.transform(test_base))
++print(f"Waktu latih (80%): {time_80:.2f}s")
++print("Metrik Test (Reproduksi 80%):", json.dumps(metrics_80_test, indent=2))
++
++model_80.write().overwrite().save(
++    "hdfs:///user/aswin/bitcoin-heist/experiments/models/tahap3_rf_baseline_pipeline_80"
++)
++
++# 2. Pelatihan baseline bebas-bocor pada split 3-arah (train 64% -> val 16% & test 20%)
++print("\n=== [3B] BASELINE PIPELINE PADA SPLIT 3-ARAH (TRAIN 64%) ===")
++train_64_raw = spark.read.parquet("hdfs:///user/aswin/bitcoin-heist/processed/split_v2/train")
++val_16 = spark.read.parquet("hdfs:///user/aswin/bitcoin-heist/processed/split_v2/val").cache()
++val_16.count()
++
++train_64, w0_64, w1_64 = add_balanced_weights(train_64_raw)
++print(f"Bobot train 64% -> kelas 0: {w0_64:.6f}, kelas 1: {w1_64:.6f}")
++
++t0 = time.time()
++model_64 = build_baseline_pipeline().fit(train_64)
++time_64 = time.time() - t0
++
++metrics_64_val = evaluate_predictions(model_64.transform(val_16))
++metrics_64_test = evaluate_predictions(model_64.transform(test_base))
++
++print(f"Waktu latih (64%): {time_64:.2f}s")
++print("Metrik Validation (Train 64%):", json.dumps(metrics_64_val, indent=2))
++print("Metrik Test       (Train 64%):", json.dumps(metrics_64_test, indent=2))
++
++model_64.write().overwrite().save(
++    "hdfs:///user/aswin/bitcoin-heist/experiments/models/tahap3_rf_baseline_pipeline_64"
++)
++
++os.makedirs("/home/aswin/Documents/Code/Etc/proyek-bigdata/results", exist_ok=True)
++summary_tahap3 = {
++    "repro_80_split": {
++        "weights": {"w0": w0_80, "w1": w1_80},
++        "train_seconds": round(time_80, 3),
++        "test_metrics": metrics_80_test,
++    },
++    "split_v2_64_baseline": {
++        "weights": {"w0": w0_64, "w1": w1_64},
++        "train_seconds": round(time_64, 3),
++        "val_metrics": metrics_64_val,
++        "test_metrics": metrics_64_test,
++    },
+ }
++with open("/home/aswin/Documents/Code/Etc/proyek-bigdata/results/tahap3_baseline_repro.json", "w") as f:
++    json.dump(summary_tahap3, f, indent=2)
+ 
+-tn = cm.get((0, 0), 0)
+-fp = cm.get((0, 1), 0)
+-fn = cm.get((1, 0), 0)
+-tp = cm.get((1, 1), 0)
+-
+-recall_positive = tp / (tp + fn) if (tp + fn) else 0.0
+-recall_negative = tn / (tn + fp) if (tn + fp) else 0.0
+-balanced_accuracy = (recall_positive + recall_negative) / 2.0
+-
+-print("Balanced accuracy:", balanced_accuracy)
+-
+-model.write().overwrite().save(
+-    "hdfs:///user/aswin/bitcoin-heist/models/random_forest_baseline"
+-)
+-
++val_16.unpersist()
++test_base.unpersist()
+ spark.stop()
+--- /home/aswin/Documents/Code/Etc/proyek-bigdata/backup_original/06_export_hasil.py	2026-11-09 23:53:15.357331032 +0700
++++ /home/aswin/Documents/Code/Etc/proyek-bigdata/06_export_hasil.py	2026-11-29 18:32:54.679381701 +0700
+@@ -1,37 +1,123 @@
+ from pyspark.sql import SparkSession
+-from pyspark.sql.functions import col, lit
++from pyspark.sql.functions import col, sum as spark_sum, when, lit
+ from pyspark.ml.feature import VectorAssembler
+ from pyspark.ml.classification import RandomForestClassificationModel
+ from pyspark.ml.evaluation import MulticlassClassificationEvaluator, BinaryClassificationEvaluator
+ 
+-spark = (SparkSession.builder.appName("Ekspor Hasil Baseline").master("local[*]").getOrCreate())
++spark = (
++    SparkSession.builder
++    .appName("Ekspor Hasil Baseline Bersih")
++    .master("local[*]")
++    .config("spark.driver.memory", "1500m")
++    .config("spark.sql.shuffle.partitions", "16")
++    .getOrCreate()
++)
++
+ test = spark.read.parquet("hdfs:///user/aswin/bitcoin-heist/processed/test")
+ features = ["year", "day", "length", "weight", "count", "looped", "neighbors", "income"]
++
+ vec = VectorAssembler(inputCols=features, outputCol="features")
+-test_vec = vec.transform(test).select("address", "year", "label_bin", *features, "features")
+-model = RandomForestClassificationModel.load("hdfs:///user/aswin/bitcoin-heist/models/random_forest_baseline")
+-pred = model.transform(test_vec).cache(); pred.count()
+-cm = pred.groupBy("label_bin", "prediction").count().orderBy("label_bin", "prediction")
+-cm.coalesce(1).write.mode("overwrite").option("header", True).csv("hdfs:///user/aswin/bitcoin-heist/exports/confusion_matrix")
++# Perbaikan: hapus "year" eksplisit karena "year" sudah ada di dalam *features
++test_vec = vec.transform(test).select("address", "label_bin", *features, "features")
++
++model = RandomForestClassificationModel.load(
++    "hdfs:///user/aswin/bitcoin-heist/models/random_forest_baseline"
++)
++pred = model.transform(test_vec).cache()
++pred.count()
++
++# Simpan ke direktori ekspor baru agar hasil baseline asli di /exports tetap utuh
++export_base = "hdfs:///user/aswin/bitcoin-heist/experiments/tahap1_export_baseline_clean"
++
++cm = (
++    pred.groupBy("label_bin", "prediction")
++    .count()
++    .orderBy("label_bin", "prediction")
++)
++cm.coalesce(1).write.mode("overwrite").option("header", True).csv(
++    f"{export_base}/confusion_matrix"
++)
++
+ me = MulticlassClassificationEvaluator(labelCol="label_bin", predictionCol="prediction")
+ precision = me.evaluate(pred, {me.metricName: "precisionByLabel", me.metricLabel: 1.0})
+ recall = me.evaluate(pred, {me.metricName: "recallByLabel", me.metricLabel: 1.0})
+ f1 = me.evaluate(pred, {me.metricName: "fMeasureByLabel", me.metricLabel: 1.0})
+-pr_auc = BinaryClassificationEvaluator(labelCol="label_bin", rawPredictionCol="rawPrediction", metricName="areaUnderPR").evaluate(pred)
+-cm_dict = {(int(r["label_bin"]), int(r["prediction"])): r["count"] for r in cm.collect()}
+-tn, fp = cm_dict.get((0,0),0), cm_dict.get((0,1),0); fn, tp = cm_dict.get((1,0),0), cm_dict.get((1,1),0)
+-balanced = ((tn/(tn+fp)) + recall) / 2.0
+-metrics = spark.range(1).select(lit("precision_ransomware").alias("metric"), lit(float(precision)).alias("value"))
+-for name, value in [
+-    ("recall_ransomware", recall), ("f1_ransomware", f1), ("pr_auc", pr_auc),
+-    ("balanced_accuracy", balanced), ("true_negative", tn), ("false_positive", fp),
+-    ("false_negative", fn), ("true_positive", tp)
+-]:
+-    row_df = spark.range(1).select(lit(name).alias("metric"), lit(float(value)).alias("value"))
+-    metrics = metrics.unionByName(row_df)
+-metrics.coalesce(1).write.mode("overwrite").option("header",True).csv("hdfs:///user/aswin/bitcoin-heist/exports/metrics")
+-cm.coalesce(1).write.mode("overwrite").option("header",True).csv("hdfs:///user/aswin/bitcoin-heist/exports/prediction_summary")
+-test.groupBy("year","label_bin").count().orderBy("year","label_bin").coalesce(1).write.mode("overwrite").option("header",True).csv("hdfs:///user/aswin/bitcoin-heist/exports/activity_by_year")
+-print("=== HASIL EKSPOR ===")
+-print("Precision:",precision); print("Recall:",recall); print("F1:",f1); print("PR-AUC:",pr_auc); print("Balanced accuracy:",balanced)
++pr_auc = BinaryClassificationEvaluator(
++    labelCol="label_bin",
++    rawPredictionCol="probability",
++    metricName="areaUnderPR",
++).evaluate(pred)
++
++cm_dict = {
++    (int(r["label_bin"]), int(r["prediction"])): int(r["count"])
++    for r in cm.collect()
++}
++tn = cm_dict.get((0, 0), 0)
++fp = cm_dict.get((0, 1), 0)
++fn = cm_dict.get((1, 0), 0)
++tp = cm_dict.get((1, 1), 0)
++
++# Perbaikan: perlindungan pembagian nol pada recall negatif (TNR) dan positif (TPR)
++recall_negative = (tn / (tn + fp)) if (tn + fp) else 0.0
++recall_positive = (tp / (tp + fn)) if (tp + fn) else 0.0
++balanced = (recall_negative + recall_positive) / 2.0
++
++metrics_rows = [
++    ("precision_ransomware", float(precision)),
++    ("recall_ransomware", float(recall)),
++    ("f1_ransomware", float(f1)),
++    ("pr_auc", float(pr_auc)),
++    ("balanced_accuracy", float(balanced)),
++    ("true_negative", float(tn)),
++    ("false_positive", float(fp)),
++    ("false_negative", float(fn)),
++    ("true_positive", float(tp)),
++]
++# Gunakan ekspresi SQL murni di JVM (stack) agar tidak memicu cloudpickle pada Python 3.15
++stack_args = ", ".join(
++    f"'{name}', CAST({float(val)!r} AS DOUBLE)" for name, val in metrics_rows
++)
++metrics = spark.sql(
++    f"SELECT stack({len(metrics_rows)}, {stack_args}) AS (metric, value)"
++)
++metrics.coalesce(1).write.mode("overwrite").option("header", True).csv(
++    f"{export_base}/metrics"
++)
++
++# Perbaikan: prediction_summary tidak lagi menduplikasi confusion_matrix,
++# melainkan merangkum TP, FP, TN, FN per tahun tanpa kolom ambigu
++prediction_summary = (
++    pred.groupBy("year")
++    .agg(
++        spark_sum(when((col("label_bin") == 0) & (col("prediction") == 0.0), lit(1)).otherwise(lit(0))).alias("true_negative"),
++        spark_sum(when((col("label_bin") == 0) & (col("prediction") == 1.0), lit(1)).otherwise(lit(0))).alias("false_positive"),
++        spark_sum(when((col("label_bin") == 1) & (col("prediction") == 0.0), lit(1)).otherwise(lit(0))).alias("false_negative"),
++        spark_sum(when((col("label_bin") == 1) & (col("prediction") == 1.0), lit(1)).otherwise(lit(0))).alias("true_positive"),
++    )
++    .orderBy("year")
++)
++prediction_summary.coalesce(1).write.mode("overwrite").option("header", True).csv(
++    f"{export_base}/prediction_summary_by_year"
++)
++
++(
++    test.groupBy("year", "label_bin")
++    .count()
++    .orderBy("year", "label_bin")
++    .coalesce(1)
++    .write.mode("overwrite")
++    .option("header", True)
++    .csv(f"{export_base}/activity_by_year")
++)
++
++print("=== HASIL EKSPOR BERSIH ===")
++print("Precision        :", precision)
++print("Recall           :", recall)
++print("F1               :", f1)
++print("PR-AUC           :", pr_auc)
++print("Balanced accuracy:", balanced)
++print("=== RINGKASAN PREDIKSI PER TAHUN ===")
++prediction_summary.show(20, truncate=False)
++
++pred.unpersist()
+ spark.stop()

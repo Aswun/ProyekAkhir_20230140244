@@ -1,0 +1,34 @@
+{
+  "rows": {
+    "total": 2916697,
+    "train": 1867747,
+    "validation": 466170,
+    "test": 582780
+  },
+  "unique_addresses": {
+    "total": 2631095,
+    "train": 1683519,
+    "validation": 420004,
+    "test": 527572
+  },
+  "label_distribution": {
+    "train": {
+      "0": 1840049,
+      "1": 27698
+    },
+    "validation": {
+      "0": 459738,
+      "1": 6432
+    },
+    "test": {
+      "0": 575497,
+      "1": 7283
+    }
+  },
+  "overlaps": {
+    "train_validation": 0,
+    "train_test": 0,
+    "validation_test": 0
+  },
+  "baseline_test_identical": true
+}

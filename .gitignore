@@ -1,0 +1,22 @@
+# Virtual environment & Python cache
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Dokumen internal, panduan presentasi, & luaran PDF terpisah
+doc/
+docs/
+deliverables/
+
+# Arsip versi lama (tidak dipakai oleh pipeline & dashboard aktif)
+backup_original/
+visualizations/tableau/
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo

@@ -1,0 +1,10 @@
+kategori_model,model_id,nama_konfigurasi,fitur,bobot_kelas,numTrees,maxDepth,maxBins,minInst,threshold,train_seconds,test_precision,test_recall,test_f1,test_pr_auc,test_bal_acc,test_tn,test_fp,test_fn,test_tp,perubahan_fp_vs_baseline,perubahan_fp_persen_vs_baseline
+Baseline,0_baseline_80,Baseline Asli (Train 80%),8 fitur asli,balanced (67.38:1),20,10,32,1,0.5,53.47,0.046987,0.910751,0.089364,0.130788,0.838491,440964,134533,650,6633,0,0.00
+Baseline,3_baseline_64,Baseline Pipeline (Train 64%),8 fitur asli,balanced (66.43:1),20,10,32,1,0.5,45.952,0.046016,0.913909,0.087620,0.147189,0.837067,437507,137990,627,6656,3457,2.57
+Tahap Perbaikan,4_threshold_065,Baseline + Kalibrasi Threshold (Tahap 4),8 fitur asli,balanced (66.43:1),20,10,32,1,0.65,45.952,0.081719,0.786077,0.148048,0.147190,0.837146,511165,64332,1558,5725,-70201,-52.18
+Tahap Perbaikan,5_weight_10_1,Pelunakan Bobot Kelas 10:1 + Thr Val (Tahap 5),8 fitur asli,10:1,20,10,32,1,0.2,40.12,0.081351,0.773720,0.147222,0.173871,0.831575,511864,63633,1648,5635,-70900,-52.70
+Model Utama,7_1_fitur_asli_8,"Model Utama Terpilih (RF Tuned, 8 Fitur Asli)",8 fitur,10:1,50,14,128,10,0.27,254.219,0.137754,0.770424,0.233719,0.378310,0.854699,540376,35121,1672,5611,-99412,-73.89
+Model 11 Fitur,7_3_fitur_tambahan_dengan_waktu_11,Model 11 Fitur (8 Fitur Asli + 3 Rasio Graf),11 fitur,10:1,50,14,128,10,0.25,289.187,0.136255,0.767129,0.231408,0.414055,0.852794,540080,35417,1696,5587,-99116,-73.67
+Titik Operasi Presisi Tinggi,8_1_fitur_asli_8_at_val_max_f1,Titik Operasi Presisi Tinggi (Model Utama @ Max-F1 Val),8 fitur,10:1,50,14,128,10,0.58,254.219,0.409761,0.416175,0.412943,0.378310,0.704294,571131,4366,4252,3031,-130167,-96.75
+Ablasi Tanpa Waktu,7_2_tanpa_year_day_6,Ablasi Tanpa year & day (6 Fitur Perilaku),6 fitur,10:1,50,14,128,10,0.12,335.484,0.029722,0.787862,0.057282,0.113163,0.731185,388177,187320,1545,5738,52787,39.24
+Ablasi Tanpa Waktu,7_4_fitur_tambahan_tanpa_waktu_9,Ablasi Tanpa year & day (6 Perilaku + 3 Rasio Graf),9 fitur,10:1,50,14,128,10,0.12,380.503,0.031768,0.787450,0.061072,0.129152,0.741862,400704,174793,1548,5735,40260,29.93

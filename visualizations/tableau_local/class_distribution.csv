@@ -1,0 +1,7 @@
+partisi,label_bin,label,jumlah_baris,proporsi_partisi,alamat_unik_partisi
+Train,0,White (belum diketahui terkait ransomware),1840049,0.985170,1683519
+Train,1,Ransomware (terindikasi),27698,0.014830,1683519
+Validation,0,White (belum diketahui terkait ransomware),459738,0.986202,420004
+Validation,1,Ransomware (terindikasi),6432,0.013798,420004
+Test,0,White (belum diketahui terkait ransomware),575497,0.987503,527572
+Test,1,Ransomware (terindikasi),7283,0.012497,527572

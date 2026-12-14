@@ -1,0 +1,9 @@
+nama_model,model_id,label_aktual,label_prediksi,jenis,jumlah,proporsi_kelas_aktual
+Baseline Asli,0_baseline_80,White (belum diketahui terkait ransomware),White (belum diketahui terkait ransomware),TN,440964,0.766232
+Baseline Asli,0_baseline_80,White (belum diketahui terkait ransomware),Ransomware (terindikasi),FP,134533,0.233768
+Baseline Asli,0_baseline_80,Ransomware (terindikasi),White (belum diketahui terkait ransomware),FN,650,0.089249
+Baseline Asli,0_baseline_80,Ransomware (terindikasi),Ransomware (terindikasi),TP,6633,0.910751
+Model Utama,7_1_fitur_asli_8,White (belum diketahui terkait ransomware),White (belum diketahui terkait ransomware),TN,540376,0.938973
+Model Utama,7_1_fitur_asli_8,White (belum diketahui terkait ransomware),Ransomware (terindikasi),FP,35121,0.061027
+Model Utama,7_1_fitur_asli_8,Ransomware (terindikasi),White (belum diketahui terkait ransomware),FN,1672,0.229576
+Model Utama,7_1_fitur_asli_8,Ransomware (terindikasi),Ransomware (terindikasi),TP,5611,0.770424

@@ -1,0 +1,13 @@
+fitur,label_bin,kategori,mean,median,q25,q75,p90,max
+length,0,White (belum diketahui terkait ransomware),45.05715539751899,8.0,2.0,108.0,144.0,144.0
+length,1,Ransomware (terindikasi),41.6369256030715,6.0,0.0,80.0,144.0,144.0
+weight,0,White (belum diketahui terkait ransomware),0.5443391308041472,0.25,0.0211102423768569,0.875,1.0,1943.7487933134
+weight,1,Ransomware (terindikasi),0.6274532237068338,0.388044077299229,0.0625,1.0,1.1354647363924142,498.288525848276
+count,0,White (belum diketahui terkait ransomware),723.3994353253453,1.0,1.0,57.0,2831.0,14497.0
+count,1,Ransomware (terindikasi),599.81027696617,1.0,1.0,15.0,2271.0,13462.0
+looped,0,White (belum diketahui terkait ransomware),240.572190434058,0.0,0.0,0.0,17.0,14496.0
+looped,1,Ransomware (terindikasi),95.10064472508633,0.0,0.0,0.0,1.0,11693.0
+neighbors,0,White (belum diketahui terkait ransomware),2.2083922840317687,2.0,1.0,2.0,2.0,12920.0
+neighbors,1,Ransomware (terindikasi),2.0762562480380558,2.0,1.0,2.0,3.0,94.0
+income,0,White (belum diketahui terkait ransomware),4517914259.61672,200000000.0,74044544.75,1000000000.0,4126000000.0,49964398238996.0
+income,1,Ransomware (terindikasi),783372094.3926061,125000000.0,80000000.0,300000000.0,886611784.2000037,2595000000000.0

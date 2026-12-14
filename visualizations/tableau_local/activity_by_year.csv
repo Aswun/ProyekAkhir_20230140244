@@ -1,0 +1,17 @@
+year,label_bin,kategori,jumlah_baris,proporsi_tahun
+2011,0,White (belum diketahui terkait ransomware),355284,0.9998170812356303
+2011,1,Ransomware (terindikasi),65,0.00018291876436967602
+2012,0,White (belum diketahui terkait ransomware),365000,0.9980476547247302
+2012,1,Ransomware (terindikasi),714,0.0019523452752697463
+2013,0,White (belum diketahui terkait ransomware),365000,0.9798815551391432
+2013,1,Ransomware (terindikasi),7494,0.02011844486085682
+2014,0,White (belum diketahui terkait ransomware),365000,0.9725060548493415
+2014,1,Ransomware (terindikasi),10319,0.027493945150658505
+2015,0,White (belum diketahui terkait ransomware),365000,0.9899620559748956
+2015,1,Ransomware (terindikasi),3701,0.010037944025104353
+2016,0,White (belum diketahui terkait ransomware),365000,0.9589339806794507
+2016,1,Ransomware (terindikasi),15631,0.0410660193205493
+2017,0,White (belum diketahui terkait ransomware),365000,0.9905396677214331
+2017,1,Ransomware (terindikasi),3486,0.009460332278566892
+2018,0,White (belum diketahui terkait ransomware),330000,0.9999909091735529
+2018,1,Ransomware (terindikasi),3,9.0908264470323e-06
